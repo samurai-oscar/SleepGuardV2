@@ -1,0 +1,29 @@
+name: SleepGuardBrowser
+options:
+  bundleIdPrefix: com.sleepguard
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  SleepGuardBrowser:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: SleepGuard
+        CFBundleShortVersionString: "4.0"
+        CFBundleVersion: "4"
+        UIBackgroundModes:
+          - audio
+        NSMotionUsageDescription: "用於背景偵測手機是否處於靜止狀態，以在入睡時自動暫停其他 APP 的影音播放。"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.sleepguard.browser
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
