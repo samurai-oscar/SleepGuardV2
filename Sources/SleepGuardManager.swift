@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreMotion
 import AVFoundation
 import UserNotifications
@@ -127,6 +128,7 @@ class SleepGuardManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     private var pauseTriggerPlayer: AVAudioPlayer?
     private var tickTimer: Timer?
     private var isLoadingSettings = false
+    private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     override init() {
         super.init()
@@ -142,7 +144,6 @@ class SleepGuardManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge]) { _, _ in }
     }
 
-    /// 即使在前景也只顯示純畫面橫幅，不發聲、不震動
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
@@ -155,7 +156,7 @@ class SleepGuardManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = nil // 關鍵：設為 nil，完全不發出聲音也不震動
+        content.sound = nil
         content.interruptionLevel = .active
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
@@ -379,22 +380,45 @@ class SleepGuardManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         motionManager.stopDeviceMotionUpdates()
         keepAlivePlayer?.stop()
 
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
-
-            let wavData = makeSilentWavData(durationSeconds: 1.0)
-            pauseTriggerPlayer = try AVAudioPlayer(data: wavData)
-            pauseTriggerPlayer?.volume = 0.01
-            pauseTriggerPlayer?.play()
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.pauseTriggerPlayer?.stop()
-                try? AVAudioSession.sharedInstance().setActive(false)
+        // 申請短暫背景執行保護，防止切換音訊模式瞬間被 iOS 凍結
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "PauseAllMedia") { [weak self] in
+            if let id = self?.bgTaskId, id != .invalid {
+                UIApplication.shared.endBackgroundTask(id)
+                self?.bgTaskId = .invalid
             }
-        } catch {
-            print("Audio interrupt error:", error)
+        }
+
+        let session = AVAudioSession.sharedInstance()
+        // 1. 先關閉原本的混音 Session，強制系統重置音訊狀態
+        try? session.setActive(false)
+
+        // 2. 延遲 0.15 秒後，改用獨佔模式重新搶奪音訊焦點，強制中斷 YouTube / TikTok
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self = self else { return }
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio, options: [])
+                try session.setActive(true)
+
+                let wavData = self.makeSilentWavData(durationSeconds: 2.0)
+                self.pauseTriggerPlayer = try AVAudioPlayer(data: wavData)
+                self.pauseTriggerPlayer?.volume = 0.5
+                self.pauseTriggerPlayer?.play()
+
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    self?.pauseTriggerPlayer?.stop()
+                    try? AVAudioSession.sharedInstance().setActive(false)
+                    if let id = self?.bgTaskId, id != .invalid {
+                        UIApplication.shared.endBackgroundTask(id)
+                        self?.bgTaskId = .invalid
+                    }
+                }
+            } catch {
+                print("Audio interrupt error:", error)
+                if self.bgTaskId != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.bgTaskId)
+                    self.bgTaskId = .invalid
+                }
+            }
         }
 
         let formatter = DateFormatter()
